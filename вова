@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Шрам Деш</title>
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:black;font-family:Arial;color:white;overflow:hidden}
+canvas{display:block}
+
+#menu,#shop,#profile,#win,#rotate,#death{
+ position:fixed;inset:0;display:flex;flex-direction:column;
+ align-items:center;justify-content:flex-start;
+ background:rgba(0,0,0,.95);padding-top:40px;overflow-y:auto;z-index:10
+}
+#shop,#profile,#win,#rotate,#death{display:none}
+
+h1{font-size:42px;margin-bottom:20px;color:#ff0;text-shadow:0 0 15px #ff0}
+.btn{margin:10px;padding:14px 40px;font-size:18px;background:transparent;color:white;border:3px solid #ff0;border-radius:12px;cursor:pointer}
+
+.skin{width:80px;height:80px;border:3px solid #ff0;margin:10px}
+.locked{opacity:.3}
+
+#progressBar{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:70vw;height:12px;border:2px solid white;display:none;z-index:5}
+#progress{height:100%;width:0%;background:linear-gradient(90deg,#ff0,#fff)}
+</style>
+</head>
+<body>
+
+<div id="rotate"><h2>Поверни телефон горизонтально 📱➡️</h2></div>
+
+<div id="menu">
+<h1>Шрам Деш</h1>
+<div id="levelButtons"></div>
+<button class="btn" onclick="openShop()">Магазин</button>
+<button class="btn" onclick="openProfile()">Профиль</button>
+</div>
+
+<div id="shop">
+<h2>Магазин кубов</h2>
+<p id="coinsText"></p>
+<div style="display:flex;flex-wrap:wrap;justify-content:center" id="shopSkins"></div>
+<button class="btn" onclick="back()">Назад</button>
+</div>
+
+<div id="profile">
+<h2>Профиль</h2>
+<div id="avatarBox" style="display:flex;gap:15px;flex-wrap:wrap;justify-content:center;margin:15px"></div>
+<input id="nick" placeholder="Твой ник" style="padding:10px;font-size:18px" />
+<p id="prog"></p>
+<p id="coinStat"></p>
+<button class="btn" onclick="back()">Назад</button>
+</div>
+
+<div id="win"><div style="font-size:120px">🏆</div><h2>Уровень пройден!</h2><button class="btn" onclick="back()">В меню</button></div>
+
+<div id="death"><h2>Ты погиб 💀</h2><button class="btn" onclick="back()">В главное меню</button></div>
+
+<div id="progressBar"><div id="progress"></div></div>
+<canvas id="game"></canvas>
+
+<script>
+// ===== DOM =====
+const menu=document.getElementById('menu');
+const shop=document.getElementById('shop');
+const profile=document.getElementById('profile');
+const winScreen=document.getElementById('win');
+const deathScreen=document.getElementById('death');
+const rotateScreen=document.getElementById('rotate');
+const progressBar=document.getElementById('progressBar');
+const progress=document.getElementById('progress');
+const levelButtons=document.getElementById('levelButtons');
+const coinsText=document.getElementById('coinsText');
+const shopSkins=document.getElementById('shopSkins');
+const nickInput=document.getElementById('nick');
+
+// ===== Canvas =====
+const c=document.getElementById('game');
+const x=c.getContext('2d');
+function resize(){c.width=innerWidth;c.height=innerHeight}
+addEventListener('resize',resize);resize();
+
+// ===== Data =====
+const avatars=['😀','😎','🕷️','🔥','👑','🤖','👾','💀'];
+let avatar=localStorage.getItem('avatar')||avatars[0];
+const TOTAL_LEVELS=20;
+const LEVEL_LENGTH=4000;
+const skins=[
+ {id:'red',color:'red',price:0},
+ {id:'blue',color:'blue',price:50},
+ {id:'purple',color:'purple',price:100},
+ {id:'green',color:'green',price:150},
+ {id:'white',color:'white',price:200}
+];
+
+let coins=parseInt(localStorage.getItem('coins')||'0');
+let ownedSkins=JSON.parse(localStorage.getItem('ownedSkins')||'["red"]');
+let skin=localStorage.getItem('skin')||'red';
+let completed=JSON.parse(localStorage.getItem('completed')||'[]');
+
+// ===== Game State =====
+let cube={x:120,y:0,s:40,vy:0};
+let g=1,speed=6,run=false,dist=0,lvl=1;
+let obs=[],spikes=[],wheels=[],nails=[];
+
+// ===== Menu Build =====
+function buildLevels(){
+ levelButtons.innerHTML='';
+ for(let i=1;i<=TOTAL_LEVELS;i++){
+  const b=document.createElement('button');
+  b.className='btn';
+  b.textContent='Уровень '+i;
+  b.onclick=()=>startGame(i);
+  levelButtons.appendChild(b);
+ }
+}
+buildLevels();
+
+function buildShop(){
+ shopSkins.innerHTML='';
+ coinsText.textContent='Монеты: '+coins;
+ skins.forEach(s=>{
+  const d=document.createElement('div');
+  d.className='skin'+(ownedSkins.includes(s.id)?'':' locked');
+  d.style.background=s.color;
+  d.onclick=()=>buySkin(s);
+  shopSkins.appendChild(d);
+ });
+}
+
+function buySkin(s){
+ if(ownedSkins.includes(s.id)){
+  skin=s.id;localStorage.setItem('skin',skin);return;
+ }
+ if(coins>=s.price){
+  coins-=s.price;
+  ownedSkins.push(s.id);
+  skin=s.id;
+  save();buildShop();
+ }
+}
+
+function save(){
+ localStorage.setItem('coins',coins);
+ localStorage.setItem('ownedSkins',JSON.stringify(ownedSkins));
+ localStorage.setItem('skin',skin);
+}
+
+// ===== Game Logic =====
+function ground(){return c.height-60}
+
+function startGame(l){
+ lvl=l;speed=5+Math.floor(l/2);dist=0;
+ cube.y=ground()-cube.s;cube.vy=0;
+ spawn(l);run=true;
+ hideAll();progressBar.style.display='block';
+ requestAnimationFrame(loop);
+}
+
+function spawn(l){
+ obs=[];spikes=[];wheels=[];nails=[];
+ for(let i=0;i<l*3;i++)obs.push({x:c.width+300*i,y:ground()-40,w:40,h:40});
+ for(let i=0;i<l*2;i++)spikes.push({x:c.width+450*i,y:ground()-30});
+ for(let i=0;i<Math.floor(l/2);i++)wheels.push({x:c.width+700*i,y:ground()-20,a:0});
+ for(let i=0;i<l*2;i++)nails.push({x:c.width+500*i,y:ground()-50});
+}
+
+function loop(){
+ if(!run)return;
+ x.fillStyle='#ff0';x.fillRect(0,0,c.width,c.height);
+ x.fillStyle='#333';x.fillRect(0,ground(),c.width,60);
+
+ cube.vy+=g;cube.y+=cube.vy;
+ if(cube.y>ground()-cube.s){cube.y=ground()-cube.s;cube.vy=0}
+
+ x.fillStyle=skin;x.fillRect(cube.x,cube.y,cube.s,cube.s);
+
+ obs.forEach(o=>{o.x-=speed;x.fillStyle='#0ff';x.fillRect(o.x,o.y,o.w,o.h);if(hit(o))die()});
+ spikes.forEach(s=>{s.x-=speed;x.fillStyle='red';x.beginPath();x.moveTo(s.x,s.y+30);x.lineTo(s.x+15,s.y);x.lineTo(s.x+30,s.y+30);x.fill();if(hit({x:s.x,y:s.y,w:30,h:30}))die()});
+ wheels.forEach(w=>{w.x-=speed;w.a+=0.1;x.save();x.translate(w.x+20,w.y+20);x.rotate(w.a);x.strokeStyle='white';x.beginPath();x.arc(0,0,20,0,Math.PI*2);x.stroke();x.restore();if(hit({x:w.x,y:w.y,w:40,h:40}))die()});
+ nails.forEach(n=>{n.x-=speed;x.fillStyle='silver';x.fillRect(n.x,n.y,10,50);if(hit({x:n.x,y:n.y,w:10,h:50}))die()});
+
+ dist+=speed;progress.style.width=Math.min(dist/LEVEL_LENGTH*100,100)+'%';
+ if(dist>=LEVEL_LENGTH)win();
+ requestAnimationFrame(loop);
+}
+
+function hit(o){return cube.x<o.x+o.w&&cube.x+cube.s>o.x&&cube.y<o.y+o.h&&cube.y+cube.s>o.y}
+
+function die(){run=false;hideAll();deathScreen.style.display='flex'}
+
+function win(){
+ run=false;
+ if(!completed.includes(lvl)){
+  completed.push(lvl);
+  const reward=20+lvl*5;
+  coins+=reward;
+  localStorage.setItem('completed',JSON.stringify(completed));
+  localStorage.setItem('coins',coins);
+ }
+ hideAll();winScreen.style.display='flex';
+}
+
+// ===== Input =====
+addEventListener('keydown',e=>{if(e.code==='Space'&&cube.vy===0)cube.vy=-18});
+c.addEventListener('mousedown',()=>{if(cube.vy===0)cube.vy=-18});
+c.addEventListener('touchstart',()=>{if(cube.vy===0)cube.vy=-18});
+
+// ===== UI =====
+function hideAll(){menu.style.display=shop.style.display=profile.style.display=winScreen.style.display=deathScreen.style.display='none';progressBar.style.display='none'}
+function openShop(){hideAll();buildShop();shop.style.display='flex'}
+function openProfile(){
+ hideAll();
+ profile.style.display='flex';
+ document.getElementById('prog').textContent='Пройдено уровней: '+completed.length+'/20';
+ document.getElementById('coinStat').textContent='Монеты: '+coins;
+ buildAvatars();
+}
+function back(){hideAll();menu.style.display='flex'}
+
+nickInput.value=localStorage.getItem('nick')||'';
+nickInput.oninput=()=>localStorage.setItem('nick',nickInput.value);
+
+const avatarBox=document.getElementById('avatarBox');
+function buildAvatars(){
+ avatarBox.innerHTML='';
+ avatars.forEach(a=>{
+  const d=document.createElement('div');
+  d.textContent=a;
+  d.style.fontSize='40px';
+  d.style.cursor='pointer';
+  d.style.padding='10px';
+  d.style.borderRadius='12px';
+  d.style.border=a===avatar?'3px solid yellow':'2px solid gray';
+  d.onclick=()=>{avatar=a;localStorage.setItem('avatar',a);buildAvatars()};
+  avatarBox.appendChild(d);
+ })
+}
+
+// ===== Orientation =====
+function checkOrientation(){
+ rotateScreen.style.display=innerHeight>innerWidth?'flex':'none';
+}
+addEventListener('resize',checkOrientation);
+checkOrientation();
+</script>
+</body>
+</html>
